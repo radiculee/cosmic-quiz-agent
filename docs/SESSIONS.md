@@ -362,6 +362,29 @@ entry; record a reversal as a new one.
   items from that clearing still published get a small "Being checked" label until an audit clears them.
   This adds a label to items already published and does not change the publish gate. latency builds it,
   with edits to `QuizCard.tsx`, `LearnCard.tsx` and `WebResults.tsx`, and migration 014 for Vedant to paste.
+- 2026-11-04, Vedant (grill-me, via main): the launch aims at job interest, for full-stack AI product roles.
+  The bulk clear stays in the story, not the headline. The LinkedIn hook is about letting an AI publish when a
+  wrong answer does real damage. The post moves from 5 November until a random sample of 50 published items
+  is audited. Vedant committed, before seeing the result, to publish whatever it finds once every false item
+  is corrected, stated as a rough estimate from a small sample.
+- 2026-11-04, Vedant (grill-me, via main): review is to change, not yet built. A frontier model reads the cited
+  pages for flagged items. Vedant reviews only disagreements, unsure items and a small random sample each batch.
+  Before it is built: state the model's price (hard rule 1) and approve new text for hard rule 3.
+- 2026-11-12, Vedant (via main): the LinkedIn post goes out before the 50-item sample audit, which is not
+  done. This replaces the 4 November decision to wait for it. The post states only what is on record, with
+  no sample-audit number. Hook: what an agent looks like (a goal, tools and a loop), then the checks around
+  it. Links: the site, GitHub and the Substack article. No job line. Aim: visibility in the Irish tech
+  market. Open: the Substack article says a sample of 50 found 5 wrong, and no source for that is on record.
+- 2026-11-30, Vedant (via main): the Curator and live search failed from 21 to 30 November on "You have
+  reached your specified API usage limits". The project's key shared one Console organization and spend
+  limit with Vedant's Claude Code keys, which used it up. The project now uses a new key in his other
+  organization ("LORD"), which has no other keys and $8.65 of prepaid credit with no auto-reload, so the
+  credit is the hard cap. The key is in the local `.env`, the GitHub secret and Vercel's production
+  `ANTHROPIC_API_KEY`, and Vercel was redeployed. A daily run by hand at 18:25 UTC: 6 jobs, 4 published,
+  2 for review, $0.13. The unused Vercel variable `ANTHROPIC_COSMIC_QUIZ_VERCEL_API_KEY` is deleted. Open:
+  Mission Control and hard rule 1 still describe a Console spend limit; the credit lasts about a month.
+- 2026-11-30, Vedant (via main): ESA retired its `/rssfeed/` addresses, so the ESA Space Science feed
+  returned 404 from about 5 November. It now reads `https://www.esa.int/rss/science.rss` (`cb48650`).
 
 ---
 
