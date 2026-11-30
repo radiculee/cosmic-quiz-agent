@@ -24,7 +24,8 @@ FEEDS: dict[FeedName, tuple[str, str]] = {
     "nasa_science": ("NASA Science", "https://science.nasa.gov/feed/"),
     "esa_space_science": (
         "ESA Space Science",
-        "https://www.esa.int/rssfeed/Our_Activities/Space_Science",
+        # ESA retired its /rssfeed/ addresses in November 2026; this is its science news feed.
+        "https://www.esa.int/rss/science.rss",
     ),
     "esa_webb": ("ESA/Webb news", "https://esawebb.org/news/feed/"),
     "esa_hubble": ("ESA/Hubble news", "https://esahubble.org/news/feed/"),
