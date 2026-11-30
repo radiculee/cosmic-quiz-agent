@@ -101,21 +101,45 @@ class Discovery:
     call_failed: bool = False
 
 
-def read_news(ctx: ToolContext, say: Callable[[str], None]) -> list[FeedItem]:
-    """The latest items from every feed, without duplicates. A failing feed is skipped."""
+@dataclass(frozen=True)
+class News:
+    """What read_news found: the items, and each feed that gave none, with the reason.
+
+    A feed that gives no items is a problem whether it failed or parsed empty: a feed that moves
+    to a format parse_rss does not read (Atom, namespaced RSS 1.0) is valid XML with no <item>.
+    """
+
+    items: list[FeedItem]
+    problems: list[str]
+    feeds: int
+
+    @property
+    def feeds_read(self) -> int:
+        return self.feeds - len(self.problems)
+
+
+def read_news(ctx: ToolContext, say: Callable[[str], None]) -> News:
+    """The latest items from every feed, without duplicates. A feed with no items is skipped and
+    reported, so a dead or changed feed shows up in the run instead of passing unnoticed."""
     items: list[FeedItem] = []
+    problems: list[str] = []
     seen: set[str] = set()
     for label, url in FEEDS.values():
         try:
             feed_items = parse_rss(http_get(ctx, url).text)[:ITEMS_PER_FEED]
         except ToolError as error:
-            say(f"Feed skipped ({label}): {error}")
-            continue
-        for item in feed_items:
-            if item.link not in seen:
-                seen.add(item.link)
-                items.append(item)
-    return items
+            reason = str(error)
+        else:
+            if feed_items:
+                for item in feed_items:
+                    if item.link not in seen:
+                        seen.add(item.link)
+                        items.append(item)
+                continue
+            reason = f"{url} has no items this parser can read (empty, or not RSS 2.0)."
+        problems.append(f"{label}: {reason}")
+        say(f"Feed skipped ({label}): {reason}")
+    return News(items=items, problems=problems, feeds=len(FEEDS))
 
 
 def build_prompt(items: Sequence[FeedItem], existing_topics: Sequence[TopicRef]) -> str:

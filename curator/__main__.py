@@ -45,7 +45,7 @@ import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 
 from agent.config import JEV_COST_PER_ITEM, Settings, load_settings
 from agent.console import confirm, use_utf8_output
@@ -57,7 +57,7 @@ from agent.tools import ToolContext, make_http_client
 from agent.verifiers import make_jev
 from agent.verifiers.jev import verify_with_jev
 from curator.discover import MAX_COST_USD as DISCOVERY_MAX_COST_USD
-from curator.discover import Discovery, discover, read_news
+from curator.discover import Discovery, News, discover, read_news
 from curator.pipeline import (
     DIFFICULTIES,
     JOB_COST_TYPICAL,
@@ -192,6 +192,21 @@ def _tell_workflow(published: int) -> None:
             output.write(f"published={published}\n")
 
 
+def _annotate(level: Literal["warning", "error"], message: str) -> None:
+    """In GitHub Actions, also show a message as an annotation on the run's page, where a log
+    line alone goes unread. Outside Actions it does nothing. Annotation text is escaped as the
+    workflow command format requires."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        text = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::{level}::{text}")
+
+
+def _report_feeds(news: News, say: Callable[[str], None]) -> None:
+    say(f"Feeds: {news.feeds_read} of {news.feeds} read.")
+    for problem in news.problems:
+        _annotate("warning", f"Feed skipped: {problem}")
+
+
 def _curator(store: SupabaseStore, settings: Settings) -> Curator | None:
     jev = make_jev(settings)
     if jev is None:
@@ -322,8 +337,9 @@ def _daily(args: argparse.Namespace, settings: Settings, store: SupabaseStore) -
     existing = store.topics()
     with make_http_client(settings) as http:
         ctx = ToolContext(settings=settings, http=http)
-        items = read_news(ctx, curator.say)
-        discovery = discover(items, existing, curator.llm, settings, ctx, now)
+        news = read_news(ctx, curator.say)
+        discovery = discover(news.items, existing, curator.llm, settings, ctx, now)
+    _report_feeds(news, curator.say)
     budget.settle(DISCOVERY_MAX_COST_USD, discovery.cost_usd)
     usage = discovery.usage
     curator.say(
@@ -347,6 +363,16 @@ def _daily(args: argparse.Namespace, settings: Settings, store: SupabaseStore) -
     _tell_workflow(summary.published)
     if _model_calls_failed(summary, discovery):
         print("Every model call failed and nothing was made. Check the key and the Console limit.")
+        return 1
+    # With no feed, no news topic can ever be chosen. A run that published stays green, as above,
+    # so the workflow still rebuilds the site; its feed warnings are on the run page.
+    if news.feeds_read == 0 and summary.published == 0:
+        message = (
+            "No news feed could be read, so no topic can be chosen. "
+            "Check the feed addresses in agent/tools/feeds.py."
+        )
+        print(message)
+        _annotate("error", message)
         return 1
     return 0
 

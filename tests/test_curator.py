@@ -42,7 +42,15 @@ from curator.__main__ import (
     command_upkeep,
     report_missing,
 )
-from curator.discover import Discovery, NewsPick, build_prompt, choose, discover, read_news
+from curator.discover import (
+    Discovery,
+    News,
+    NewsPick,
+    build_prompt,
+    choose,
+    discover,
+    read_news,
+)
 from curator.pipeline import (
     MAX_SLOT_ATTEMPTS,
     Budget,
@@ -269,10 +277,42 @@ def test_read_news_merges_feeds_and_skips_a_broken_one(web: FakeWeb, ctx: ToolCo
     web.add_text("https://www.nasa.gov/news-release/feed/", RSS, content_type="application/rss+xml")
     notes: list[str] = []
 
-    items = read_news(ctx, notes.append)
+    news = read_news(ctx, notes.append)
 
-    assert [item.link for item in items] == [LINK, "https://www.nasa.gov/budget/"]
+    assert [item.link for item in news.items] == [LINK, "https://www.nasa.gov/budget/"]
     assert len(notes) == 3  # the three ESA feeds are not routed in the fake web
+    assert news.feeds_read == 2 and news.feeds == 5
+    assert [problem.split(":")[0] for problem in news.problems] == [
+        "ESA Space Science",
+        "ESA/Webb news",
+        "ESA/Hubble news",
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>',
+        # An Atom feed is valid XML, but parse_rss reads only RSS 2.0 <item> elements.
+        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        "<title>Webb sees the Cat's Paw</title>"
+        '<link href="https://science.nasa.gov/missions/webb/cats-paw/"/></entry></feed>',
+    ],
+)
+def test_read_news_reports_a_feed_that_gives_no_items(
+    body: str, web: FakeWeb, ctx: ToolContext
+) -> None:
+    web.add_text("https://science.nasa.gov/feed/", body, content_type="application/rss+xml")
+    web.add_text("https://www.nasa.gov/news-release/feed/", RSS, content_type="application/rss+xml")
+    notes: list[str] = []
+
+    news = read_news(ctx, notes.append)
+
+    assert news.feeds_read == 1
+    assert any(
+        problem.startswith("NASA Science:") and "no items" in problem for problem in news.problems
+    )
+    assert any(note.startswith("Feed skipped (NASA Science)") for note in notes)
 
 
 def test_choose_rejects_invented_links_other_domains_and_known_topics(ctx: ToolContext) -> None:
@@ -606,6 +646,14 @@ def refused_job() -> ItemRecord:
     return record_with(None, cost=0.0).model_copy(update={"verification": None})
 
 
+ALL_FEEDS_READ = News(items=[], problems=[], feeds=5)
+NO_FEED_READ = News(
+    items=[],
+    problems=[f"Feed {n}: https://example.org/{n} returned HTTP 404." for n in range(5)],
+    feeds=5,
+)
+
+
 def run_daily(
     store: MemoryStore,
     discovery: Discovery,
@@ -613,10 +661,12 @@ def run_daily(
     tmp_path: Path,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    news: News = ALL_FEEDS_READ,
 ) -> int:
-    curator = make_curator(store, tmp_path, settings)
+    # This curator prints what it says, so tests can read the run's log from stdout.
+    curator = Curator(store, FakeLLM(), None, settings, tmp_path / "pending", say=print)
     monkeypatch.setattr("curator.__main__._curator", lambda *_args: curator)
-    monkeypatch.setattr("curator.__main__.read_news", lambda *_args: [])
+    monkeypatch.setattr("curator.__main__.read_news", lambda *_args: news)
     monkeypatch.setattr("curator.__main__.discover", lambda *_args: discovery)
     monkeypatch.setattr(pipeline, "produce", lambda *_args: job())
     args = argparse.Namespace(cap=0.40, workers=1, yes=True)
@@ -704,6 +754,81 @@ def test_daily_stays_green_and_tells_the_workflow_when_only_the_topic_choice_fai
 
     assert status == 0
     assert "published=6" in output.read_text(encoding="utf-8")
+
+
+def test_daily_fails_when_no_feed_can_be_read_and_nothing_is_published(
+    tmp_path: Path,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    found = Discovery(topic=None, notes=["no feed items could be read"])
+
+    status = run_daily(
+        MemoryStore(), found, refused_job, tmp_path, settings, monkeypatch, news=NO_FEED_READ
+    )
+
+    out = capsys.readouterr().out
+    assert status == 1
+    assert "Feeds: 0 of 5 read." in out
+    assert "::error::No news feed could be read" in out
+    assert out.count("::warning::Feed skipped: ") == 5
+
+
+def test_daily_stays_green_without_feeds_when_it_published(
+    tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Missing slots on listed topics still run with no feed; a green run lets the site rebuild.
+    found = Discovery(topic=QUASARS)
+
+    status = run_daily(
+        MemoryStore(),
+        found,
+        lambda: record_with("published", cost=0.01),
+        tmp_path,
+        settings,
+        monkeypatch,
+        news=NO_FEED_READ,
+    )
+
+    assert status == 0
+
+
+def test_daily_warns_about_a_skipped_feed_only_in_github_actions(
+    tmp_path: Path,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    one_down = News(items=[], problems=["ESA Space Science: 100% gone\nfor good"], feeds=5)
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    run_daily(
+        MemoryStore(),
+        Discovery(topic=None),
+        refused_job,
+        tmp_path,
+        settings,
+        monkeypatch,
+        news=one_down,
+    )
+    local = capsys.readouterr().out
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    status = run_daily(
+        MemoryStore(),
+        Discovery(topic=None),
+        refused_job,
+        tmp_path / "ci",
+        settings,
+        monkeypatch,
+        news=one_down,
+    )
+    actions = capsys.readouterr().out
+
+    assert status == 0
+    assert "Feeds: 4 of 5 read." in local and "::warning::" not in local
+    assert "::warning::Feed skipped: ESA Space Science: 100%25 gone%0Afor good" in actions
 
 
 def test_daily_clears_visitor_hashes_even_when_it_stops_early(
