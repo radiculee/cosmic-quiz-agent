@@ -1,15 +1,22 @@
 # The Curator, on a schedule (python -m curator, see curator/__main__.py).
 #
-# Every day at 06:17 UTC, after the previous day's NASA and ESA news and away from GitHub's busy
-# top of the hour. From DAILY_FROM it runs `daily` (about $0.17 on Anthropic, capped at $0.40);
-# before that it runs `upkeep`, which is free. Either way the bank gets a request every day, so
-# Supabase's free tier never pauses it for inactivity. A manual run can choose either, or `rejev`,
-# which re-runs failed Jev checks for under a cent.
+# Every day at 06:17 UTC, after the previous day's NASA and ESA news. A Vercel Schedule starts it
+# (api/curator-trigger.ts, the "scheduled" command), because GitHub's own cron ran 8 to 20 hours
+# late in November 2026 and sometimes not at all; the cron below stays as a backup. A scheduled
+# run does the paid work only if no scheduled run succeeded earlier the same UTC day, so the two
+# starters never pay twice.
+#
+# From DAILY_FROM a scheduled run is `daily` (about $0.17 on Anthropic, capped at $0.40); before
+# that, or when today's is already done, it is `upkeep`, which is free. Either way the bank gets a
+# request every day, so Supabase's free tier never pauses it for inactivity. A manual run can
+# choose `daily`, `upkeep` or `rejev` (re-runs failed Jev checks for under a cent).
 #
 # Runs the bank could not store wait on disk in runs/curator/pending/ and are sent by the next
 # run; the cache below carries that folder from one run to the next.
 
 name: Curator
+# The title tells scheduled runs apart from manual ones, for the once-a-day check below.
+run-name: ${{ (github.event_name == 'schedule' || inputs.command == 'scheduled') && 'Curator (scheduled)' || format('Curator ({0})', inputs.command) }}
 
 on:
   schedule:
@@ -17,9 +24,9 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "daily (paid: about $0.17, capped at $0.40), upkeep (free) or rejev (re-run failed Jev checks: under a cent on TypeSafe)"
+        description: "daily (paid: about $0.17, capped at $0.40), upkeep (free), rejev (re-run failed Jev checks: under a cent on TypeSafe) or scheduled (what the Vercel Schedule sends: daily, once a day)"
         type: choice
-        options: [daily, upkeep, rejev]
+        options: [daily, upkeep, rejev, scheduled]
         default: daily
 
 # One Curator at a time, and a queued one waits instead of cancelling a run that is spending.
@@ -29,6 +36,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # to list today's earlier runs
 
 jobs:
   curator:
@@ -64,13 +72,27 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           CHOSEN: ${{ inputs.command }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then
+          today="$(date -u +%F)"
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$CHOSEN" != "scheduled" ]; then
             command="$CHOSEN"
-          elif [ "$(date -u +%F)" \< "$DAILY_FROM" ]; then
+          elif [ "$today" \< "$DAILY_FROM" ]; then
             command="upkeep"
           else
-            command="daily"
+            # The concurrency group makes a second starter wait, so an earlier run today has
+            # finished by now. If the check itself fails, run daily: one extra topic costs less
+            # than a missed day, and the spend cap still holds.
+            done_today="$(gh run list --workflow curator.yml --status success \
+              --created ">=$today" --limit 50 --json displayTitle \
+              --jq '[.[] | select(.displayTitle == "Curator (scheduled)")] | length' || echo 0)"
+            if [ "${done_today:-0}" -gt 0 ]; then
+              echo "Today's scheduled run already succeeded; doing only the free upkeep."
+              command="upkeep"
+            else
+              command="daily"
+            fi
           fi
           echo "Running: $command"
           echo "command=$command" >> "$GITHUB_OUTPUT"

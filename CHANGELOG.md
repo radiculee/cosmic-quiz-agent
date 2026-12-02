@@ -4,6 +4,15 @@ What changed on the live site and in the repo since the README was rewritten for
 release. Everything before that, session by session with its decisions, checks and costs, is in
 [`docs/PLAN.md`](docs/PLAN.md).
 
+## 2026-12-02
+
+- **The daily Curator now starts on time.** GitHub's cron for it, set for 06:17 UTC, ran 8 to 20
+  hours late through late November 2026 and may have skipped 1 December. A Vercel Schedule
+  (`curator-daily` in `vercel.json`) now calls a private function, `api/curator-trigger.ts`, which
+  asks GitHub to start the workflow. GitHub's cron stays as a backup: a scheduled run does the paid
+  `daily` work only if no scheduled run has succeeded earlier that UTC day, and does the free
+  `upkeep` otherwise, so the two starters never pay twice.
+
 ## 2026-11-12
 
 - **The README brought up to date** with the live site's figures on 12 November 2026: 712 runs,

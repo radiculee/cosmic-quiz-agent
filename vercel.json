@@ -92,7 +92,16 @@
       ]
     }
   ],
+  "schedules": {
+    "curator-daily": {
+      "schedule": "17 6 * * *",
+      "function": "api/curator-trigger"
+    }
+  },
   "functions": {
+    "api/curator-trigger.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    },
     "api/*.py": {
       "maxDuration": 300,
       "excludeFiles": "{node_modules/**,dist/**,src/**,tests/**,evals/**,curator/**,dev/**,docs/**,supabase/**,runs/**,.github/**}"
